@@ -269,6 +269,43 @@
   font-style: italic;
 }
 
+.failoverBanner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.failoverBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-link) 14%, transparent);
+  color: var(--dsw-alias-link);
+  font-weight: 500;
+}
+
+.snapshotBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.failoverMeta {
+  color: var(--dsw-alias-label-tertiary);
+}
+
 @media (max-width: 520px) {
   .dividerBar {
     gap: 6px;

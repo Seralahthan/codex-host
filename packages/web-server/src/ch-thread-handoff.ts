@@ -93,6 +93,9 @@ export async function handoffChThread(
   const params = threadHandoffParamsSchema.safeParse({
     sourceThreadId: threadId,
     ...(boundary.kind === "turn" ? { lastTurnId: boundary.lastTurnId } : {}),
+    ...(boundary.kind === "turn" && boundary.incomplete
+      ? { allowIncompleteBoundary: true, includeGitSnapshot: true }
+      : {}),
     targetHarnessId: input.targetHarnessId,
     ...(input.rebindWatches !== undefined ? { rebindWatches: input.rebindWatches } : {}),
     ...(input.targetModel !== undefined ? { targetModel: input.targetModel } : {}),

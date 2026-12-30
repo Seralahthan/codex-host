@@ -64,6 +64,7 @@ export {
   type WebTurnFileSummary,
 } from "./web-constants.js";
 export * from "./thread-handoff.js";
+export * from "./quota-failover.js";
 export {
   BUILTIN_ROLE_AVATAR_IDS,
   ROLE_ACCENT_COLORS,

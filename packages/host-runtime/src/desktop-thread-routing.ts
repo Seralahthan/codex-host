@@ -21,6 +21,8 @@ import {
 } from "@codexhost/protocol-core";
 import {
   EXTERNAL_SIDE_CHAT_DELETE_METHOD,
+  QUOTA_FAILOVER_GET_POLICY_METHOD,
+  QUOTA_FAILOVER_SET_POLICY_METHOD,
   RELATED_THREADS_HOST_READ_METHOD,
   THREAD_ARCHIVE_CONFIRM_METHOD,
   THREAD_HANDOFF_CAPABILITIES_METHOD,
@@ -134,6 +136,8 @@ export interface DesktopThreadRoutingHost {
   ): Promise<void>;
   forkExternalThreadFromRenderer(request: JsonRpcRequest): Promise<void>;
   handoffThread(request: JsonRpcRequest): Promise<void>;
+  getQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void>;
+  setQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void>;
   inspectThread(request: JsonRpcRequest): Promise<void>;
   inspectThreadUsage(request: JsonRpcRequest): Promise<void>;
   listThreadOwnership(request: JsonRpcRequest): Promise<void>;
@@ -293,6 +297,14 @@ export class DesktopThreadRouting {
     }
     if (request.method === THREAD_HANDOFF_METHOD) {
       this.#host.dispatchReply(request, () => this.#host.handoffThread(request));
+      return true;
+    }
+    if (request.method === QUOTA_FAILOVER_GET_POLICY_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.getQuotaFailoverPolicy(request));
+      return true;
+    }
+    if (request.method === QUOTA_FAILOVER_SET_POLICY_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.setQuotaFailoverPolicy(request));
       return true;
     }
     if (request.method === "codexhost/thread/inspect") {

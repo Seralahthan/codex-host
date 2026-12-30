@@ -7,6 +7,7 @@ import {
   hostThreadIdSchema,
   hostTurnIdSchema,
 } from "./ids.js";
+import { gitSnapshotMetadataSchema, quotaFailoverTriggerSchema } from "./quota-failover.js";
 
 const nonBlankTextSchema = z.string().refine((value) => value.trim().length > 0, {
   message: "Value must not be empty or whitespace",
@@ -46,6 +47,14 @@ export const threadHandoffParamsSchema = z
     rebindGroupMembers: z.boolean().optional(),
     rebindWatches: z.boolean().optional(),
     expectedGroupMember: threadHandoffExpectedGroupMemberSchema.optional(),
+    /** Allow handing off from stopped, interrupted, or rate-limited turns (not only completed). */
+    allowIncompleteBoundary: z.boolean().optional(),
+    /** Capture and attach a deterministic local Git snapshot block to `<handoff_context>`. */
+    includeGitSnapshot: z.boolean().optional(),
+    /** Optional failover trigger metadata when initiated by automatic quota failover. */
+    failoverTrigger: quotaFailoverTriggerSchema.optional(),
+    /** Optional ISO reset timestamp from the rate-limited source harness. */
+    failoverResetsAt: nonBlankTextSchema.max(128).optional(),
   })
   .strict();
 
@@ -119,6 +128,16 @@ export const threadHandoffMetadataSchema = z
     omittedTurns: z.number().int().min(0),
     preview: z.string().max(32_000),
     createdAtMs: z.number().int().nonnegative(),
+    /** Turn status at the handoff boundary (present when handed off from an incomplete turn). */
+    boundaryTurnStatus: z
+      .enum(["completed", "failed", "interrupted", "inProgress", "unknown"])
+      .optional(),
+    /** Deterministic local Git snapshot captured at handoff time. */
+    gitSnapshot: gitSnapshotMetadataSchema.optional(),
+    /** Failover trigger if this handoff was initiated due to quota/rate-limit exhaustion. */
+    failoverTrigger: quotaFailoverTriggerSchema.optional(),
+    /** ISO timestamp when the rate-limited source harness window resets, if known. */
+    failoverResetsAt: nonBlankTextSchema.max(128).optional(),
   })
   .strict();
 

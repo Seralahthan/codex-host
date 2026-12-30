@@ -49,6 +49,7 @@ import {
 } from "./codex-runtime/native-permission-presets.js";
 import { officialCodexModelSelection } from "./official-codex-model-ref.js";
 import { roleInstructions, roleSnapshot as buildRoleSnapshot } from "./role-threads.js";
+import { captureGitSnapshot } from "./snapshot-packet.js";
 import {
   buildThreadHandoffPackage,
   isSettledHandoffTurnStatus,
@@ -152,11 +153,16 @@ function resolveExternalPlan(
   source: ExternalThread,
   turns: readonly JsonObject[],
   lastTurnId?: string,
+  allowIncompleteBoundary = false,
 ): TodoPlan | null {
   let boundaryIndex = -1;
   if (lastTurnId !== undefined) {
     boundaryIndex = turns.findIndex((turn) => turn.id === lastTurnId);
-    if (boundaryIndex >= 0 && !isSettledHandoffTurnStatus(turns[boundaryIndex]?.status)) {
+    if (
+      boundaryIndex >= 0 &&
+      !isSettledHandoffTurnStatus(turns[boundaryIndex]?.status) &&
+      !allowIncompleteBoundary
+    ) {
       return null;
     }
   } else {
@@ -165,6 +171,9 @@ function resolveExternalPlan(
         boundaryIndex = index;
         break;
       }
+    }
+    if (boundaryIndex < 0 && allowIncompleteBoundary && turns.length > 0) {
+      boundaryIndex = turns.length - 1;
     }
   }
   if (boundaryIndex < 0) return null;
@@ -407,7 +416,12 @@ export async function executeThreadHandoff(
     sourceRoleSnapshot = source.record.roleSnapshot;
     sourceProjectlessWorkspace = source.record.projectlessWorkspace;
     turns = input.externalHistoryTurns(source);
-    latestPlan = resolveExternalPlan(source, turns, params.lastTurnId);
+    latestPlan = resolveExternalPlan(
+      source,
+      turns,
+      params.lastTurnId,
+      params.allowIncompleteBoundary === true,
+    );
   }
 
   const sourceCwd = cwd;
@@ -452,10 +466,11 @@ export async function executeThreadHandoff(
 
   const targetHarnessLabel = input.harnessLabel(targetHarnessId);
   let watchSnapshot: BuildThreadHandoffInput["watchSnapshot"];
+  const allowIncompleteBoundary = params.allowIncompleteBoundary === true;
   const latest = turns.at(-1);
   if (
     input.beginWatchRebind &&
-    isSettledHandoffTurnStatus(latest?.status) &&
+    (isSettledHandoffTurnStatus(latest?.status) || (allowIncompleteBoundary && latest !== undefined)) &&
     (params.lastTurnId === undefined || params.lastTurnId === latest?.id)
   ) {
     try {
@@ -464,6 +479,11 @@ export async function executeThreadHandoff(
       return { ok: false, error: { code: -32000, message: errorMessage(error) } };
     }
   }
+  const shouldCaptureSnapshot =
+    params.includeGitSnapshot === true ||
+    allowIncompleteBoundary ||
+    params.failoverTrigger !== undefined;
+  const gitSnapshot = shouldCaptureSnapshot ? await captureGitSnapshot(sourceCwd) : null;
   const built = buildThreadHandoffPackage({
     sourceThreadId: params.sourceThreadId,
     sourceHarnessId,
@@ -476,6 +496,10 @@ export async function executeThreadHandoff(
     ...(title ? { title } : {}),
     turns,
     ...(params.lastTurnId ? { lastTurnId: params.lastTurnId } : {}),
+    ...(allowIncompleteBoundary ? { allowIncompleteBoundary: true } : {}),
+    ...(gitSnapshot ? { gitSnapshot } : {}),
+    ...(params.failoverTrigger ? { failoverTrigger: params.failoverTrigger } : {}),
+    ...(params.failoverResetsAt ? { failoverResetsAt: params.failoverResetsAt } : {}),
     ...(watchSnapshot ? { watchSnapshot } : {}),
     latestPlan,
   });

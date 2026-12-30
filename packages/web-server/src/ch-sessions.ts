@@ -38,6 +38,9 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
   NATIVE_CODEX_GOAL_METHOD,
+  QUOTA_FAILOVER_GET_POLICY_METHOD,
+  QUOTA_FAILOVER_SET_POLICY_METHOD,
+  quotaFailoverPolicySchema,
   THREAD_ARCHIVE_CONFIRM_METHOD,
   THREAD_SECTION_CAPABILITY,
   THREAD_STEER_STRICT_TARGET_FIELD,
@@ -3813,6 +3816,17 @@ export class ChSessions {
     rpc.register("session/handoff/history", (args) => {
       const request = requestOf<{ sessionId: string; beforeTurn?: number }>(args);
       return readHandoffHistory(this.host, request.sessionId, request.beforeTurn);
+    });
+    rpc.register("quota-failover/policy/get", async () => {
+      return quotaFailoverPolicySchema.parse(
+        await this.host.request(QUOTA_FAILOVER_GET_POLICY_METHOD, {}),
+      );
+    });
+    rpc.register("quota-failover/policy/set", async (args) => {
+      const patch = quotaFailoverPolicySchema.partial().parse(args ?? {});
+      return quotaFailoverPolicySchema.parse(
+        await this.host.request(QUOTA_FAILOVER_SET_POLICY_METHOD, patch),
+      );
     });
     rpc.register("session/modelCatalog", async (args) => {
       const request = requestOf<

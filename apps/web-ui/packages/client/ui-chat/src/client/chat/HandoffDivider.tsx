@@ -57,6 +57,25 @@ export const HandoffDivider = memo(function HandoffDivider({
             total: handoff.totalTurns,
           });
   const preview = handoff.preview.trim();
+  const hasFailoverMeta =
+    handoff.failoverTrigger !== undefined ||
+    handoff.gitSnapshot !== undefined ||
+    (handoff.boundaryTurnStatus !== undefined && handoff.boundaryTurnStatus !== "completed");
+  const failoverLabel =
+    handoff.failoverTrigger === "rateLimited"
+      ? "Auto-failed over (rate limit)"
+      : handoff.failoverTrigger === "quotaExhausted"
+        ? "Auto-failed over (5h quota limit)"
+        : handoff.failoverTrigger === "manual_interrupted"
+          ? "Mid-turn handoff"
+          : handoff.boundaryTurnStatus && handoff.boundaryTurnStatus !== "completed"
+            ? `Continued from ${handoff.boundaryTurnStatus} turn`
+            : undefined;
+  const snapshotLabel = handoff.gitSnapshot
+    ? `Snapshot ${handoff.gitSnapshot.snapshotHash.slice(0, 8)} · ${
+        handoff.gitSnapshot.dirty ? `${handoff.gitSnapshot.changedFilesCount} changed` : "clean"
+      }`
+    : undefined;
 
   return (
     <section className={css.root} data-handoff-divider="" aria-label={t("handoff.divider.label")}>
@@ -108,6 +127,20 @@ export const HandoffDivider = memo(function HandoffDivider({
         </button>
         <span className={css.line} aria-hidden="true" />
       </div>
+
+      {hasFailoverMeta && (
+        <div className={css.failoverBanner} data-handoff-failover-banner="">
+          {failoverLabel !== undefined && (
+            <span className={css.failoverBadge}>{failoverLabel}</span>
+          )}
+          {handoff.failoverResetsAt !== undefined && (
+            <span className={css.failoverMeta}>Resets at {handoff.failoverResetsAt}</span>
+          )}
+          {snapshotLabel !== undefined && (
+            <span className={css.snapshotBadge}>{snapshotLabel}</span>
+          )}
+        </div>
+      )}
 
       {expanded && (
         <div id={panelId} className={css.panel} data-handoff-panel="">

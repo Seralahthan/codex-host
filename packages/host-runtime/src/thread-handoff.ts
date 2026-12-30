@@ -8,10 +8,12 @@ import {
   threadHandoffMetadataSchema,
   type HarnessId,
   type HostThreadId,
+  type QuotaFailoverTrigger,
   type ThreadHandoffHistoryPage,
   type ThreadHandoffMetadata,
 } from "@codexhost/shared-contracts";
 import type { DelegationThreadSnapshot, ThreadReadInput } from "./delegation-types.js";
+import { formatGitSnapshotSection, type GitSnapshotPacket } from "./snapshot-packet.js";
 
 export const MAX_HANDOFF_BYTES = 16_000;
 
@@ -69,6 +71,10 @@ export interface BuildThreadHandoffInput {
   turns: readonly JsonObject[];
   lastTurnId?: string;
   latestPlan?: TodoPlan | null;
+  allowIncompleteBoundary?: boolean;
+  gitSnapshot?: GitSnapshotPacket | null;
+  failoverTrigger?: QuotaFailoverTrigger;
+  failoverResetsAt?: string;
   watchSnapshot?: readonly {
     threadId?: string;
     id?: string;
@@ -647,6 +653,7 @@ export function buildThreadHandoffPackage(
   input: BuildThreadHandoffInput,
 ): BuildThreadHandoffResult {
   const extracted = input.turns.map((turn, index) => extractTurn(turn, index + 1, input.cwd));
+  const allowIncomplete = input.allowIncompleteBoundary === true;
   let boundaryIndex = -1;
   if (input.lastTurnId !== undefined) {
     boundaryIndex = extracted.findIndex((turn) => turn.id === input.lastTurnId);
@@ -654,7 +661,7 @@ export function buildThreadHandoffPackage(
     if (!boundaryTurn) {
       return { ok: false, code: -32080, message: "Handoff boundary Turn was not found" };
     }
-    if (!isSettledHandoffTurnStatus(boundaryTurn.status)) {
+    if (!isSettledHandoffTurnStatus(boundaryTurn.status) && !allowIncomplete) {
       return { ok: false, code: -32602, message: "Handoff boundary Turn is not settled" };
     }
   } else {
@@ -663,6 +670,9 @@ export function buildThreadHandoffPackage(
         boundaryIndex = index;
         break;
       }
+    }
+    if (boundaryIndex < 0 && allowIncomplete && extracted.length > 0) {
+      boundaryIndex = extracted.length - 1;
     }
     if (boundaryIndex < 0) {
       return { ok: false, code: -32080, message: "No settled Turn exists to hand off" };
@@ -693,6 +703,23 @@ export function buildThreadHandoffPackage(
       planBudget > 64 ? formatPlanSection(input.latestPlan, upToBoundary, planBudget) : "";
   }
   if (planSection) headerBlock += `\n\n${planSection}`;
+  if (input.failoverTrigger) {
+    const resetNote = input.failoverResetsAt ? ` (resets at ${input.failoverResetsAt})` : "";
+    const notice = [
+      "## Continuation Notice",
+      `The previous agent stopped mid-task (${input.failoverTrigger}${resetNote}). Inspect the current working tree snapshot and partial progress below, verify what is already complete on disk, and finish the remaining work without redoing completed edits.`,
+    ].join("\n");
+    const noticeBudget = maxHeaderBytes - utf8ByteLength(headerBlock) - 2;
+    if (noticeBudget > 80) {
+      headerBlock += `\n\n${truncateHead(notice, noticeBudget, "…")}`;
+    }
+  }
+  if (input.gitSnapshot) {
+    const snapshotBudget = Math.min(3_200, maxHeaderBytes - utf8ByteLength(headerBlock) - 2);
+    if (snapshotBudget > 120) {
+      headerBlock += `\n\n${formatGitSnapshotSection(input.gitSnapshot, snapshotBudget)}`;
+    }
+  }
 
   const available = Math.max(0, MAX_HANDOFF_BYTES - wrapperBytes - utf8ByteLength(headerBlock));
   const recentHeading = allCompleted
@@ -848,6 +875,10 @@ export function buildThreadHandoffPackage(
     omittedTurns,
     preview: contextText,
     createdAtMs: input.createdAtMs ?? Date.now(),
+    ...(turnK.status !== "completed" ? { boundaryTurnStatus: turnK.status } : {}),
+    ...(input.gitSnapshot ? { gitSnapshot: input.gitSnapshot.metadata } : {}),
+    ...(input.failoverTrigger ? { failoverTrigger: input.failoverTrigger } : {}),
+    ...(input.failoverResetsAt ? { failoverResetsAt: input.failoverResetsAt } : {}),
   });
 
   return { ok: true, value: { contextText, metadata } };

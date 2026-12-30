@@ -29,6 +29,7 @@ import {
   delegationAgentDotColor,
   type DelegationDiagramAgent,
 } from "./delegation-diagram.js";
+import { createQuotaFailoverSection } from "./quota-failover-section.js";
 import type { DelegationMessages } from "./delegation-messages.js";
 import type { RendererSettingsMessages } from "./localization.js";
 import {
@@ -43,6 +44,8 @@ export type RendererDelegationClient = Pick<
   | "patchHarnessPreferences"
   | "subscribeHarnessPreferences"
   | "inspectHarness"
+  | "getQuotaFailoverPolicy"
+  | "setQuotaFailoverPolicy"
 >;
 
 export interface DelegationSettingsPageOptions {
@@ -502,8 +505,9 @@ export function createDelegationSettingsPage(
       footnote.className = "settings-delegation__footnote";
       footnote.textContent = copy.footnote;
 
+      const failoverSection = createQuotaFailoverSection(doc, getClient);
       modelsSection.append(sectionHead, unavailableNotice, group, footnote);
-      root.append(header, diagram.element, howto, modelsSection);
+      root.append(header, diagram.element, howto, failoverSection.element, modelsSection);
       context.content.append(root);
 
       const canPersist = (): boolean => {
@@ -1083,6 +1087,7 @@ export function createDelegationSettingsPage(
         unsubscribeDiagnostics?.();
         unsubscribeGroups();
         unsubscribePreferences?.();
+        failoverSection.dispose();
         diagram.dispose();
       };
     },

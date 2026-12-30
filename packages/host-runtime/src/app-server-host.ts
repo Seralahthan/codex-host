@@ -363,7 +363,10 @@ import {
   THREAD_STEER_DELIVERY_PARAM,
   THREAD_NAME_AUTO_SOURCE_PARAM,
   THREAD_STEER_STRICT_TARGET_PARAM,
+  QUOTA_FAILOVER_RESET_AVAILABLE_EVENT,
+  QUOTA_FAILOVER_TRIGGERED_EVENT,
   permissionModeFixedAtCreate,
+  quotaFailoverPolicySchema,
   sameHarnessModelRef,
   type AccountCreditsSnapshot,
   type HarnessModelRef,
@@ -379,6 +382,7 @@ import {
 import { executeExternalThreadFork } from "./external-thread-fork.js";
 import type { DelegationControlRegistry } from "./delegation-control-registry.js";
 import { executeThreadHandoff } from "./thread-handoff-executor.js";
+import { QuotaFailoverCoordinator, type TurnFailureSignal } from "./quota-failover.js";
 import {
   holdInjectedItems,
   hasKnownSideChatBoundary,
@@ -1502,6 +1506,7 @@ export class AppServerHost {
   #drainActiveWorkOnInputEnd = false;
   #desktopInputEnded = false;
   readonly #directDesktopInput: AsyncIterable<JsonObject> | null;
+  readonly #quotaFailover: QuotaFailoverCoordinator;
 
   constructor(options: AppServerHostOptions) {
     this.#options = {
@@ -1522,6 +1527,39 @@ export class AppServerHost {
       diagnose: (error) => this.#diagnose(error),
     });
     this.#accountInspections = options.accountInspections ?? new HarnessAccountInspectionCache();
+    this.#quotaFailover = new QuotaFailoverCoordinator({
+      policyFilePath: path.join(
+        codexhostDataDirectory(options.environment ?? process.env),
+        "quota-failover-policy.json",
+      ),
+      executeHandoff: async (params) => {
+        const execution = await this.#executeHandoff(params);
+        if (!execution.ok) {
+          throw new Error(execution.error.message);
+        }
+        this.clientEvents.changed(execution.result.threadId, "codexhost/thread/tree/changed");
+        if (execution.externalStartedThread) {
+          await this.#notifyExternalThreadStarted(execution.externalStartedThread);
+        }
+        return execution.result;
+      },
+      onFailoverTriggered: (event) => {
+        void this.#writer.json({
+          method: QUOTA_FAILOVER_TRIGGERED_EVENT,
+          emittedAtMs: Date.now(),
+          params: jsonValueSchema.parse(event),
+        });
+      },
+      onResetAvailable: (event) => {
+        void this.#writer.json({
+          method: QUOTA_FAILOVER_RESET_AVAILABLE_EVENT,
+          emittedAtMs: Date.now(),
+          params: jsonValueSchema.parse(event),
+        });
+      },
+      diagnose: (error) => this.#diagnose(error),
+    });
+    void this.#quotaFailover.loadPolicy();
     this.#externalSteering = new ExternalTurnSteering(options.externalSteerTimeoutMs, {
       sharedHarnessDisabled: (thread) => this.#sharedHarnessDisabled(thread.harnessId),
       hasActiveAdapter: (thread) => this.#externalAdapters.has(thread.harnessId),
@@ -2661,6 +2699,8 @@ export class AppServerHost {
         this.#startExternalThread(request, harnessId, role, undefined, inheritedRoleModel),
       forkExternalThreadFromRenderer: (request) => this.#forkExternalThreadFromRenderer(request),
       handoffThread: (request) => this.#handoffThread(request),
+      getQuotaFailoverPolicy: (request) => this.#getQuotaFailoverPolicy(request),
+      setQuotaFailoverPolicy: (request) => this.#setQuotaFailoverPolicy(request),
       inspectThread: (request) => this.#inspectThread(request),
       inspectThreadUsage: (request) => this.#inspectThreadUsage(request),
       listThreadOwnership: (request) => this.#listThreadOwnership(request),
@@ -11749,6 +11789,42 @@ export class AppServerHost {
     );
   }
 
+  async #getQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void> {
+    await this.#writer.json(
+      rpcEnvelope(request, { result: jsonValueSchema.parse(this.#quotaFailover.getPolicy()) }),
+    );
+  }
+
+  async #setQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void> {
+    const parsed = quotaFailoverPolicySchema.partial().safeParse(request.params ?? {});
+    if (!parsed.success) {
+      await this.#writer.json(rpcError(request, -32602, "Quota failover policy is invalid"));
+      return;
+    }
+    const updated = await this.#quotaFailover.setPolicy(parsed.data);
+    await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(updated) }));
+  }
+
+  async #handleExternalTurnFailover(
+    thread: ExternalThread,
+    lastTurnId: string | undefined,
+    error: TurnFailureSignal | null | undefined,
+  ): Promise<void> {
+    try {
+      await this.#quotaFailover.handleTurnFailure({
+        sourceThreadId: hostThreadIdSchema.parse(thread.id),
+        sourceHarnessId: harnessIdSchema.parse(thread.harnessId),
+        error,
+        ...(lastTurnId ? { lastTurnId } : {}),
+        ...(typeof thread.record.permissionModeId === "string"
+          ? { sourcePermissionModeId: thread.record.permissionModeId }
+          : {}),
+      });
+    } catch (failoverError) {
+      this.#diagnose(failoverError);
+    }
+  }
+
   async #handoffThread(request: JsonRpcRequest): Promise<void> {
     const parsed = threadHandoffParamsSchema.safeParse(request.params);
     if (!parsed.success) {
@@ -14495,6 +14571,7 @@ export class AppServerHost {
         }
       }
       await this.#retireSubagentsAfterFailure(thread);
+      void this.#handleExternalTurnFailover(thread, thread.activeTurnId ?? undefined, event.error);
       // Idle Threads must not keep a dead Session; the next open restores from disk.
       if (
         !thread.running &&
@@ -14517,6 +14594,9 @@ export class AppServerHost {
       );
     }
     await this.#turnProjection.project(thread, event);
+    if (event.type === "turn.completed" && event.outcome.status === "failed") {
+      void this.#handleExternalTurnFailover(thread, event.turnId, event.outcome.error);
+    }
   }
 
   async #materializeSubagent(

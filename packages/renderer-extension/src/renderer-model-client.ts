@@ -59,6 +59,10 @@ import {
   DELEGATION_READ_METHOD,
   delegationReadParamsSchema,
   type DelegationReadParams,
+  QUOTA_FAILOVER_GET_POLICY_METHOD,
+  QUOTA_FAILOVER_SET_POLICY_METHOD,
+  quotaFailoverPolicySchema,
+  type QuotaFailoverPolicy,
   REMOTE_SSH_SETUP_METHOD,
   remoteSshSetupResultSchema,
   remoteSshSetupParamsSchema,
@@ -392,6 +396,10 @@ export interface RendererModelClient
   getHarnessPreferences?(scope?: string): Promise<HarnessPreferenceSnapshot>;
   patchHarnessPreferences?(input: HarnessPreferencePatch): Promise<HarnessPreferenceSnapshot>;
   subscribeHarnessPreferences?(listener: () => void): () => void;
+  getQuotaFailoverPolicy?(): Promise<QuotaFailoverPolicy>;
+  setQuotaFailoverPolicy?(patch: {
+    [K in keyof QuotaFailoverPolicy]?: QuotaFailoverPolicy[K] | undefined;
+  }): Promise<QuotaFailoverPolicy>;
   installation?(input: HarnessInstallationParams): Promise<HarnessInstallationState>;
   inspectCodexStatus?(
     input?: CodexStatusParams,
@@ -816,6 +824,18 @@ export function createRendererModelClient(
           HARNESS_PREFERENCES_PATCH_METHOD,
           harnessPreferencePatchSchema.parse(input),
         ),
+      );
+    },
+    async getQuotaFailoverPolicy() {
+      return quotaFailoverPolicySchema.parse(
+        await manager.sendRequest(QUOTA_FAILOVER_GET_POLICY_METHOD, {}),
+      );
+    },
+    async setQuotaFailoverPolicy(patch: {
+      [K in keyof QuotaFailoverPolicy]?: QuotaFailoverPolicy[K] | undefined;
+    }) {
+      return quotaFailoverPolicySchema.parse(
+        await manager.sendRequest(QUOTA_FAILOVER_SET_POLICY_METHOD, patch),
       );
     },
     watchThreadTree,
