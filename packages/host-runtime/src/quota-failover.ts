@@ -5,6 +5,7 @@ import {
   DEFAULT_QUOTA_FAILOVER_POLICY,
   hostTurnIdSchema,
   quotaFailoverPolicySchema,
+  resolveQuotaFailoverMode,
   resolveQuotaFailoverTarget,
   type HarnessId,
   type HostThreadId,
@@ -221,7 +222,8 @@ export class QuotaFailoverCoordinator {
     }
 
     const nowMs = Math.max(0, Math.trunc(input.nowMs ?? Date.now()));
-    if (policy.mode === "prompt") {
+    const effectiveMode = resolveQuotaFailoverMode(policy, input.sourceHarnessId);
+    if (effectiveMode === "prompt") {
       const event: QuotaFailoverEvent = {
         sourceThreadId: input.sourceThreadId,
         sourceHarnessId: input.sourceHarnessId,

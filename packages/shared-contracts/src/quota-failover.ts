@@ -42,6 +42,12 @@ export const quotaFailoverFallbackMapSchema = z.record(
 );
 export type QuotaFailoverFallbackMap = z.infer<typeof quotaFailoverFallbackMapSchema>;
 
+export const quotaFailoverModeMapSchema = z.record(
+  z.string().min(1).max(128),
+  quotaFailoverModeSchema,
+);
+export type QuotaFailoverModeMap = z.infer<typeof quotaFailoverModeMapSchema>;
+
 export const quotaFailoverPolicySchema = z
   .object({
     enabled: z.boolean().default(false),
@@ -49,6 +55,8 @@ export const quotaFailoverPolicySchema = z
     fallbackHarnessId: harnessIdSchema.default(DEFAULT_FALLBACK_HARNESS_ID),
     /** Per-provider fallback target map (e.g. `{ "claude-code": "antigravity", "antigravity": "claude-code" }`). */
     fallbackByHarness: quotaFailoverFallbackMapSchema.optional(),
+    /** Per-provider handoff behavior map (e.g. `{ "claude-code": "auto", "antigravity": "prompt" }`). */
+    modeByHarness: quotaFailoverModeMapSchema.optional(),
     fallbackModel: nonBlankTextSchema.max(1_024).optional(),
     fallbackThinkingOptionId: harnessThinkingOptionIdSchema.optional(),
     mode: quotaFailoverModeSchema.default("auto"),
@@ -65,6 +73,7 @@ export const quotaFailoverPolicyPatchSchema = z
     primaryHarnessId: harnessIdSchema.optional(),
     fallbackHarnessId: harnessIdSchema.optional(),
     fallbackByHarness: quotaFailoverFallbackMapSchema.optional(),
+    modeByHarness: quotaFailoverModeMapSchema.optional(),
     fallbackModel: nonBlankTextSchema.max(1_024).optional(),
     fallbackThinkingOptionId: harnessThinkingOptionIdSchema.optional(),
     mode: quotaFailoverModeSchema.optional(),
@@ -105,6 +114,20 @@ export function resolveQuotaFailoverTarget(
     return policy.fallbackHarnessId;
   }
   return null;
+}
+
+/**
+ * Resolves the handoff mode (`auto` vs `prompt`) for `sourceHarnessId`,
+ * checking `modeByHarness[sourceHarnessId]` first and falling back to global `policy.mode`.
+ */
+export function resolveQuotaFailoverMode(
+  policy: QuotaFailoverPolicy,
+  sourceHarnessId: string,
+): QuotaFailoverMode {
+  if (policy.modeByHarness && Object.hasOwn(policy.modeByHarness, sourceHarnessId)) {
+    return policy.modeByHarness[sourceHarnessId] ?? policy.mode;
+  }
+  return policy.mode;
 }
 
 export const quotaFailoverEventSchema = z

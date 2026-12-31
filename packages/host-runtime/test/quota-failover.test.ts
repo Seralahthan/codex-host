@@ -221,4 +221,49 @@ describe("quota-failover", () => {
     expect(codexOutcome.triggered).toBe(false);
     expect(codexOutcome.skippedReason).toBe("no_fallback_configured");
   });
+
+  it("supports per-provider handoff behavior (auto for one provider, prompt for another)", async () => {
+    const handoffCalls: ThreadHandoffParams[] = [];
+    const triggeredEvents: QuotaFailoverEvent[] = [];
+    const coordinator = new QuotaFailoverCoordinator({
+      initialPolicy: {
+        enabled: true,
+        mode: "auto",
+        fallbackByHarness: {
+          "claude-code": AGY_ID,
+          antigravity: CLAUDE_ID,
+        },
+        modeByHarness: {
+          "claude-code": "auto",
+          antigravity: "prompt",
+        },
+      },
+      executeHandoff: async (params) => {
+        handoffCalls.push(params);
+        return fakeHandoffResult("thread-auto-fallback");
+      },
+      onFailoverTriggered: (event) => triggeredEvents.push(event),
+    });
+
+    // Claude Code is configured as "auto" -> executes handoff immediately
+    const claudeOutcome = await coordinator.handleTurnFailure({
+      sourceThreadId: THREAD_1,
+      sourceHarnessId: CLAUDE_ID,
+      error: { code: "rateLimited", retryable: true, message: "Claude 5h limit reached" },
+    });
+    expect(claudeOutcome.triggered).toBe(true);
+    expect(claudeOutcome.event?.mode).toBe("auto");
+    expect(handoffCalls).toHaveLength(1);
+
+    // Antigravity is configured as "prompt" -> emits prompt event without calling executeHandoff
+    const agyOutcome = await coordinator.handleTurnFailure({
+      sourceThreadId: hostThreadIdSchema.parse("thread-agy-prompt"),
+      sourceHarnessId: AGY_ID,
+      error: { code: "quotaExhausted", retryable: true, message: "Antigravity limit reached" },
+    });
+    expect(agyOutcome.triggered).toBe(true);
+    expect(agyOutcome.event?.mode).toBe("prompt");
+    expect(handoffCalls).toHaveLength(1);
+    expect(triggeredEvents.map((e) => e.mode)).toEqual(["auto", "prompt"]);
+  });
 });
