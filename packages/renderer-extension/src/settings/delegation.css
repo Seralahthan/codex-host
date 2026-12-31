@@ -38,6 +38,255 @@
   color: var(--dlg-ink-2);
 }
 
+/* ================= 5-Hour Quota Auto-Failover ================= */
+.settings-failover {
+  margin: 0 0 28px;
+  min-width: 0;
+}
+
+.settings-failover__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.settings-failover__head-copy {
+  min-width: 0;
+}
+
+.settings-failover__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: var(--dlg-ink);
+}
+
+.settings-failover__subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--dlg-ink-2);
+}
+
+.settings-failover__status {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.settings-failover__status[data-tone="saving"],
+.settings-failover__status[data-tone="saved"],
+.settings-failover__status[data-tone="error"] {
+  opacity: 1;
+}
+
+.settings-failover__status[data-tone="saving"] {
+  color: var(--dlg-ink-2);
+  background: var(--dlg-field);
+}
+
+.settings-failover__status[data-tone="saved"] {
+  color: light-dark(#15803d, #4ade80);
+  background: light-dark(rgb(21 128 61 / 10%), rgb(74 222 128 / 14%));
+}
+
+.settings-failover__status[data-tone="error"] {
+  color: light-dark(#b91c1c, #f87171);
+  background: light-dark(rgb(185 28 28 / 10%), rgb(248 113 113 / 14%));
+}
+
+.settings-failover__card {
+  border: 1px solid var(--dlg-hairline);
+  border-radius: 12px;
+  background: var(--dlg-surface);
+  overflow: hidden;
+}
+
+.settings-failover__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+  min-height: 52px;
+  transition: opacity 180ms ease;
+}
+
+.settings-failover__row + .settings-failover__row {
+  border-top: 1px solid var(--dlg-hairline);
+}
+
+.settings-failover__card[data-enabled="false"]
+  .settings-failover__row[data-failover-dependent="true"] {
+  opacity: 0.56;
+}
+
+.settings-failover__row-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.settings-failover__row-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dlg-ink);
+}
+
+.settings-failover__row-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dlg-ink-2);
+}
+
+.settings-failover__row-control {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.settings-failover__chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-failover__row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.settings-failover__routes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-failover__route-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--dlg-field);
+}
+
+.settings-failover__route-source {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dlg-ink);
+}
+
+.settings-failover__route-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-failover__arrow {
+  color: var(--dlg-ink-3);
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+}
+
+.settings-failover__select {
+  min-width: 152px;
+}
+
+.settings-failover__select--wide {
+  min-width: 214px;
+}
+
+.settings-failover__switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.settings-failover__switch-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+
+.settings-failover__switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--dlg-track);
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-failover__switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 26%);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-failover__switch-input:checked + .settings-failover__switch-track {
+  background: var(--dlg-accent);
+}
+
+.settings-failover__switch-input:checked
+  + .settings-failover__switch-track
+  .settings-failover__switch-thumb {
+  transform: translateX(16px);
+}
+
+.settings-failover__switch:active .settings-failover__switch-thumb {
+  transform: scale(0.94);
+}
+
+.settings-failover__switch-input:checked:active
+  + .settings-failover__switch-track
+  .settings-failover__switch-thumb {
+  transform: translateX(16px) scale(0.94);
+}
+
+.settings-failover__switch-input:focus-visible + .settings-failover__switch-track {
+  outline: 2px solid var(--dlg-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .settings-failover__row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-failover__status,
+  .settings-failover__row,
+  .settings-failover__switch-track,
+  .settings-failover__switch-thumb {
+    transition: none;
+  }
+}
+
 /* ================= Hero Flow Diagram (1 -> 3 -> 1) ================= */
 .settings-delegation__hero {
   position: relative;

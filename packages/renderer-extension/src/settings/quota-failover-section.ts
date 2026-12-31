@@ -1,140 +1,173 @@
 import {
   DEFAULT_QUOTA_FAILOVER_POLICY,
   harnessIdSchema,
+  resolveQuotaFailoverTarget,
+  type QuotaFailoverFallbackMap,
   type QuotaFailoverMode,
   type QuotaFailoverPolicy,
 } from "@codexhost/shared-contracts";
 import type { RendererModelClient } from "../renderer-model-client.js";
+import {
+  createSettingsSelect,
+  type SettingsSelectControl,
+  type SettingsSelectOption,
+} from "./settings-select.js";
 
 export type QuotaFailoverSettingsClient = Pick<
   RendererModelClient,
   "getQuotaFailoverPolicy" | "setQuotaFailoverPolicy"
 >;
 
+export interface QuotaFailoverAgentOption {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface QuotaFailoverSectionHandle {
   readonly element: HTMLElement;
+  updateAgents(agents: readonly QuotaFailoverAgentOption[]): void;
   dispose(): void;
 }
 
-const HARNESS_OPTIONS: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "antigravity", label: "Antigravity CLI" },
-  { id: "codex", label: "Codex" },
+const FALLBACK_NONE_VALUE = "__none__";
+
+const DEFAULT_AGENT_OPTIONS: readonly QuotaFailoverAgentOption[] = [
+  { id: "claude-code", name: "Claude Code" },
+  { id: "antigravity", name: "Antigravity CLI" },
+  { id: "codex", name: "Codex" },
 ];
 
-const MODE_OPTIONS: ReadonlyArray<{ readonly id: QuotaFailoverMode; readonly label: string }> = [
-  { id: "auto", label: "Auto-continue immediately" },
-  { id: "prompt", label: "Prompt before switching" },
+const MODE_OPTIONS: readonly SettingsSelectOption[] = [
+  { value: "auto", label: "Auto-continue immediately" },
+  { value: "prompt", label: "Prompt before switching" },
 ];
+
+function createAppleSwitch(
+  doc: Document,
+  ariaLabel: string,
+  onChange: (checked: boolean) => void,
+): {
+  readonly label: HTMLLabelElement;
+  readonly input: HTMLInputElement;
+  dispose(): void;
+} {
+  const label = doc.createElement("label");
+  label.className = "settings-failover__switch";
+
+  const input = doc.createElement("input");
+  input.type = "checkbox";
+  input.className = "settings-failover__switch-input";
+  input.setAttribute("aria-label", ariaLabel);
+
+  const track = doc.createElement("span");
+  track.className = "settings-failover__switch-track";
+  track.setAttribute("aria-hidden", "true");
+
+  const thumb = doc.createElement("span");
+  thumb.className = "settings-failover__switch-thumb";
+  track.append(thumb);
+  label.append(input, track);
+
+  const handleChange = () => onChange(input.checked);
+  input.addEventListener("change", handleChange);
+
+  return {
+    label,
+    input,
+    dispose() {
+      input.removeEventListener("change", handleChange);
+    },
+  };
+}
+
+function createSettingsRow(
+  doc: Document,
+  titleText: string,
+  descriptionText: string,
+  control: HTMLElement,
+): HTMLDivElement {
+  const row = doc.createElement("div");
+  row.className = "settings-failover__row";
+
+  const copy = doc.createElement("div");
+  copy.className = "settings-failover__row-copy";
+
+  const title = doc.createElement("div");
+  title.className = "settings-failover__row-title";
+  title.textContent = titleText;
+
+  const desc = doc.createElement("div");
+  desc.className = "settings-failover__row-desc";
+  desc.textContent = descriptionText;
+
+  copy.append(title, desc);
+
+  const controlWrap = doc.createElement("div");
+  controlWrap.className = "settings-failover__row-control";
+  controlWrap.append(control);
+
+  row.append(copy, controlWrap);
+  return row;
+}
 
 export function createQuotaFailoverSection(
   doc: Document,
   getClient: () => QuotaFailoverSettingsClient | null | undefined,
+  initialAgents?: readonly QuotaFailoverAgentOption[],
 ): QuotaFailoverSectionHandle {
   let disposed = false;
   let policy: QuotaFailoverPolicy = { ...DEFAULT_QUOTA_FAILOVER_POLICY };
+  let agents: readonly QuotaFailoverAgentOption[] =
+    initialAgents && initialAgents.length > 0 ? [...initialAgents] : DEFAULT_AGENT_OPTIONS;
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
+  const routeSelects = new Map<string, SettingsSelectControl>();
 
   const section = doc.createElement("section");
-  section.className = "ch-delegation-section";
+  section.className = "settings-failover";
   section.dataset.quotaFailoverSettings = "true";
 
   const head = doc.createElement("div");
-  head.className = "ch-delegation-section-head";
+  head.className = "settings-failover__head";
+
+  const headCopy = doc.createElement("div");
+  headCopy.className = "settings-failover__head-copy";
 
   const title = doc.createElement("h3");
-  title.className = "ch-delegation-section-title";
-  title.textContent = "5-Hour Quota Auto-Failover";
+  title.className = "settings-failover__title";
+  title.textContent = "Quota Auto-Failover";
 
   const subtitle = doc.createElement("p");
-  subtitle.className = "ch-delegation-priority";
+  subtitle.className = "settings-failover__subtitle";
   subtitle.textContent =
-    "Freeze a local Git snapshot and continue on your fallback agent when the primary hits a rate or usage limit.";
+    "Freeze a local Git snapshot and continue seamlessly on a fallback agent whenever any configured provider hits a rate or usage limit.";
 
-  head.append(title, subtitle);
+  headCopy.append(title, subtitle);
+
+  const statusPill = doc.createElement("span");
+  statusPill.className = "settings-failover__status";
+  statusPill.setAttribute("role", "status");
+  statusPill.setAttribute("aria-live", "polite");
+
+  head.append(headCopy, statusPill);
 
   const card = doc.createElement("div");
-  card.className = "ch-delegation-group";
-  card.style.padding = "14px 16px";
-  card.style.display = "flex";
-  card.style.flexDirection = "column";
-  card.style.gap = "12px";
+  card.className = "settings-failover__card";
 
-  const statusText = doc.createElement("span");
-  statusText.className = "ch-delegation-priority";
-  statusText.style.fontSize = "12px";
-
-  const enabledLabel = doc.createElement("label");
-  enabledLabel.style.display = "flex";
-  enabledLabel.style.alignItems = "center";
-  enabledLabel.style.gap = "8px";
-  enabledLabel.style.cursor = "pointer";
-
-  const enabledCheckbox = doc.createElement("input");
-  enabledCheckbox.type = "checkbox";
-  enabledCheckbox.checked = policy.enabled;
-  enabledCheckbox.setAttribute("aria-label", "Enable automatic failover on 5-hour limit");
-
-  const enabledText = doc.createElement("span");
-  enabledText.textContent = "Enable automatic failover on rate/usage limit";
-  enabledLabel.append(enabledCheckbox, enabledText);
-
-  const controlsRow = doc.createElement("div");
-  controlsRow.style.display = "flex";
-  controlsRow.style.flexWrap = "wrap";
-  controlsRow.style.gap = "12px";
-  controlsRow.style.alignItems = "center";
-
-  const makeSelect = (
-    labelText: string,
-    options: ReadonlyArray<{ readonly id: string; readonly label: string }>,
-  ): { wrap: HTMLLabelElement; select: HTMLSelectElement } => {
-    const wrap = doc.createElement("label");
-    wrap.style.display = "flex";
-    wrap.style.alignItems = "center";
-    wrap.style.gap = "6px";
-    const span = doc.createElement("span");
-    span.textContent = labelText;
-    const select = doc.createElement("select");
-    select.style.padding = "4px 8px";
-    select.style.borderRadius = "6px";
-    for (const opt of options) {
-      const optionEl = doc.createElement("option");
-      optionEl.value = opt.id;
-      optionEl.textContent = opt.label;
-      select.append(optionEl);
+  const setStatus = (text: string, tone: "idle" | "saving" | "saved" | "error") => {
+    if (statusTimer !== null) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
     }
-    wrap.append(span, select);
-    return { wrap, select };
-  };
-
-  const primaryControl = makeSelect("Primary:", HARNESS_OPTIONS);
-  const fallbackControl = makeSelect("Fallback:", HARNESS_OPTIONS);
-  const modeControl = makeSelect("Mode:", MODE_OPTIONS);
-  controlsRow.append(primaryControl.wrap, fallbackControl.wrap, modeControl.wrap);
-
-  const preserveLabel = doc.createElement("label");
-  preserveLabel.style.display = "flex";
-  preserveLabel.style.alignItems = "center";
-  preserveLabel.style.gap = "8px";
-  preserveLabel.style.cursor = "pointer";
-
-  const preserveCheckbox = doc.createElement("input");
-  preserveCheckbox.type = "checkbox";
-  preserveCheckbox.checked = policy.preservePermissions;
-  const preserveText = doc.createElement("span");
-  preserveText.textContent =
-    "Preserve safe permission mode on fallback (never escalate to Skip permissions)";
-  preserveLabel.append(preserveCheckbox, preserveText);
-
-  card.append(enabledLabel, controlsRow, preserveLabel, statusText);
-  section.append(head, card);
-
-  const syncDom = (): void => {
-    enabledCheckbox.checked = policy.enabled;
-    primaryControl.select.value = policy.primaryHarnessId;
-    fallbackControl.select.value = policy.fallbackHarnessId;
-    modeControl.select.value = policy.mode;
-    preserveCheckbox.checked = policy.preservePermissions;
+    statusPill.textContent = text;
+    statusPill.dataset.tone = tone;
+    if (tone === "saved") {
+      statusTimer = setTimeout(() => {
+        if (disposed) return;
+        statusPill.textContent = "";
+        statusPill.dataset.tone = "idle";
+        statusTimer = null;
+      }, 2_200);
+    }
   };
 
   const savePatch = async (patch: {
@@ -142,36 +175,153 @@ export function createQuotaFailoverSection(
   }): Promise<void> => {
     const client = getClient();
     if (!client?.setQuotaFailoverPolicy) {
-      statusText.textContent = "Host client unavailable.";
+      setStatus("Host unavailable", "error");
       return;
     }
-    statusText.textContent = "Saving…";
+    setStatus("Saving…", "saving");
     try {
       const updated = await client.setQuotaFailoverPolicy(patch);
       if (disposed) return;
       policy = updated;
       syncDom();
-      statusText.textContent = "Saved";
+      setStatus("Saved", "saved");
     } catch {
       if (disposed) return;
-      statusText.textContent = "Failed to save failover policy.";
+      syncDom();
+      setStatus("Failed to save", "error");
     }
   };
 
-  const onEnabledChange = () => void savePatch({ enabled: enabledCheckbox.checked });
-  const onPrimaryChange = () =>
-    void savePatch({ primaryHarnessId: harnessIdSchema.parse(primaryControl.select.value) });
-  const onFallbackChange = () =>
-    void savePatch({ fallbackHarnessId: harnessIdSchema.parse(fallbackControl.select.value) });
-  const onModeChange = () =>
-    void savePatch({ mode: modeControl.select.value as QuotaFailoverMode });
-  const onPreserveChange = () => void savePatch({ preservePermissions: preserveCheckbox.checked });
+  const enabledSwitch = createAppleSwitch(
+    doc,
+    "Enable automatic failover on quota or rate limit",
+    (checked) => void savePatch({ enabled: checked }),
+  );
 
-  enabledCheckbox.addEventListener("change", onEnabledChange);
-  primaryControl.select.addEventListener("change", onPrimaryChange);
-  fallbackControl.select.addEventListener("change", onFallbackChange);
-  modeControl.select.addEventListener("change", onModeChange);
-  preserveCheckbox.addEventListener("change", onPreserveChange);
+  const modeSelect = createSettingsSelect(doc, {
+    className: "settings-failover__select settings-failover__select--wide",
+    minPopoverWidth: 220,
+    onChange: (value) => void savePatch({ mode: value as QuotaFailoverMode }),
+  });
+  modeSelect.setAriaLabel("Failover mode");
+
+  const preserveSwitch = createAppleSwitch(
+    doc,
+    "Preserve safe permission mode on fallback",
+    (checked) => void savePatch({ preservePermissions: checked }),
+  );
+
+  const enabledRow = createSettingsRow(
+    doc,
+    "Automatic failover",
+    "Switch agents automatically when a turn fails with a 5-hour or usage rate limit.",
+    enabledSwitch.label,
+  );
+
+  const routesRow = doc.createElement("div");
+  routesRow.className = "settings-failover__row settings-failover__row--stacked";
+  routesRow.dataset.failoverDependent = "true";
+
+  const routesCopy = doc.createElement("div");
+  routesCopy.className = "settings-failover__row-copy";
+  const routesTitle = doc.createElement("div");
+  routesTitle.className = "settings-failover__row-title";
+  routesTitle.textContent = "Fallback routes by provider";
+  const routesDesc = doc.createElement("div");
+  routesDesc.className = "settings-failover__row-desc";
+  routesDesc.textContent =
+    "Choose which agent takes over when each provider hits its limit (loop guard prevents ping-ponging).";
+  routesCopy.append(routesTitle, routesDesc);
+
+  const routesList = doc.createElement("div");
+  routesList.className = "settings-failover__routes";
+  routesRow.append(routesCopy, routesList);
+
+  const modeRow = createSettingsRow(
+    doc,
+    "Handoff behavior",
+    "Continue immediately with a Git snapshot or prompt before switching.",
+    modeSelect.trigger,
+  );
+  modeRow.dataset.failoverDependent = "true";
+
+  const preserveRow = createSettingsRow(
+    doc,
+    "Preserve permissions",
+    "Map safe permission modes onto the fallback agent instead of escalating to Skip permissions.",
+    preserveSwitch.label,
+  );
+  preserveRow.dataset.failoverDependent = "true";
+
+  card.append(enabledRow, routesRow, modeRow, preserveRow);
+  section.append(head, card);
+
+  const updateProviderFallback = (sourceId: string, selectedValue: string): void => {
+    const nextMap: QuotaFailoverFallbackMap = { ...(policy.fallbackByHarness ?? {}) };
+    for (const agent of agents) {
+      if (!Object.hasOwn(nextMap, agent.id)) {
+        nextMap[agent.id] = resolveQuotaFailoverTarget(policy, agent.id);
+      }
+    }
+    nextMap[sourceId] =
+      selectedValue === FALLBACK_NONE_VALUE ? null : harnessIdSchema.parse(selectedValue);
+    void savePatch({ fallbackByHarness: nextMap });
+  };
+
+  const renderRoutes = (): void => {
+    for (const control of routeSelects.values()) control.dispose();
+    routeSelects.clear();
+    routesList.replaceChildren();
+
+    for (const agent of agents) {
+      const item = doc.createElement("div");
+      item.className = "settings-failover__route-item";
+
+      const sourceLabel = doc.createElement("span");
+      sourceLabel.className = "settings-failover__route-source";
+      sourceLabel.textContent = agent.name;
+
+      const arrow = doc.createElement("span");
+      arrow.className = "settings-failover__arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "→";
+
+      const options: SettingsSelectOption[] = [
+        { value: FALLBACK_NONE_VALUE, label: "None (disabled)" },
+        ...agents
+          .filter((candidate) => candidate.id !== agent.id)
+          .map((candidate) => ({ value: candidate.id, label: candidate.name })),
+      ];
+
+      const resolved = resolveQuotaFailoverTarget(policy, agent.id);
+      const selectedValue =
+        resolved && options.some((opt) => opt.value === resolved) ? resolved : FALLBACK_NONE_VALUE;
+
+      const select = createSettingsSelect(doc, {
+        className: "settings-failover__select",
+        minPopoverWidth: 185,
+        onChange: (value) => updateProviderFallback(agent.id, value),
+      });
+      select.setAriaLabel(`Fallback agent for ${agent.name}`);
+      select.setOptions(options, selectedValue);
+      routeSelects.set(agent.id, select);
+
+      const right = doc.createElement("div");
+      right.className = "settings-failover__route-target";
+      right.append(arrow, select.trigger);
+
+      item.append(sourceLabel, right);
+      routesList.append(item);
+    }
+  };
+
+  const syncDom = (): void => {
+    enabledSwitch.input.checked = policy.enabled;
+    modeSelect.setOptions(MODE_OPTIONS, policy.mode);
+    preserveSwitch.input.checked = policy.preservePermissions;
+    card.dataset.enabled = policy.enabled ? "true" : "false";
+    renderRoutes();
+  };
 
   syncDom();
   void (async () => {
@@ -183,19 +333,28 @@ export function createQuotaFailoverSection(
       policy = remote;
       syncDom();
     } catch {
-      // Keep default display if host does not support failover policy yet.
+      // Keep default display if host does not expose failover policy yet.
     }
   })();
 
   return {
     element: section,
+    updateAgents(nextAgents: readonly QuotaFailoverAgentOption[]): void {
+      if (disposed) return;
+      agents = nextAgents.length > 0 ? [...nextAgents] : DEFAULT_AGENT_OPTIONS;
+      renderRoutes();
+    },
     dispose(): void {
       disposed = true;
-      enabledCheckbox.removeEventListener("change", onEnabledChange);
-      primaryControl.select.removeEventListener("change", onPrimaryChange);
-      fallbackControl.select.removeEventListener("change", onFallbackChange);
-      modeControl.select.removeEventListener("change", onModeChange);
-      preserveCheckbox.removeEventListener("change", onPreserveChange);
+      if (statusTimer !== null) {
+        clearTimeout(statusTimer);
+        statusTimer = null;
+      }
+      enabledSwitch.dispose();
+      preserveSwitch.dispose();
+      modeSelect.dispose();
+      for (const control of routeSelects.values()) control.dispose();
+      routeSelects.clear();
     },
   };
 }

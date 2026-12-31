@@ -366,7 +366,7 @@ import {
   QUOTA_FAILOVER_RESET_AVAILABLE_EVENT,
   QUOTA_FAILOVER_TRIGGERED_EVENT,
   permissionModeFixedAtCreate,
-  quotaFailoverPolicySchema,
+  quotaFailoverPolicyPatchSchema,
   sameHarnessModelRef,
   type AccountCreditsSnapshot,
   type HarnessModelRef,
@@ -11796,7 +11796,7 @@ export class AppServerHost {
   }
 
   async #setQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void> {
-    const parsed = quotaFailoverPolicySchema.partial().safeParse(request.params ?? {});
+    const parsed = quotaFailoverPolicyPatchSchema.safeParse(request.params ?? {});
     if (!parsed.success) {
       await this.#writer.json(rpcError(request, -32602, "Quota failover policy is invalid"));
       return;

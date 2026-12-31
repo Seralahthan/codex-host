@@ -5,6 +5,7 @@ import {
   DEFAULT_QUOTA_FAILOVER_POLICY,
   hostTurnIdSchema,
   quotaFailoverPolicySchema,
+  resolveQuotaFailoverTarget,
   type HarnessId,
   type HostThreadId,
   type QuotaFailoverEvent,
@@ -200,11 +201,9 @@ export class QuotaFailoverCoordinator {
     if (!policy.enabled) {
       return { triggered: false, skippedReason: "policy_disabled" };
     }
-    if (input.sourceHarnessId !== policy.primaryHarnessId) {
-      return { triggered: false, skippedReason: "non_primary_harness" };
-    }
-    if (policy.fallbackHarnessId === input.sourceHarnessId) {
-      return { triggered: false, skippedReason: "same_harness_fallback" };
+    const targetHarnessId = resolveQuotaFailoverTarget(policy, input.sourceHarnessId);
+    if (!targetHarnessId) {
+      return { triggered: false, skippedReason: "no_fallback_configured" };
     }
 
     const classified = classifyFailoverTrigger(input.error);
@@ -226,7 +225,7 @@ export class QuotaFailoverCoordinator {
       const event: QuotaFailoverEvent = {
         sourceThreadId: input.sourceThreadId,
         sourceHarnessId: input.sourceHarnessId,
-        targetHarnessId: policy.fallbackHarnessId,
+        targetHarnessId,
         trigger: classified.trigger,
         mode: "prompt",
         reason: classified.reason,
@@ -242,7 +241,7 @@ export class QuotaFailoverCoordinator {
       const handoffParams: ThreadHandoffParams = {
         sourceThreadId: input.sourceThreadId,
         ...(input.lastTurnId ? { lastTurnId: hostTurnIdSchema.parse(input.lastTurnId) } : {}),
-        targetHarnessId: policy.fallbackHarnessId,
+        targetHarnessId,
         ...(policy.fallbackModel ? { targetModel: policy.fallbackModel } : {}),
         ...(policy.fallbackThinkingOptionId
           ? { targetThinkingOptionId: policy.fallbackThinkingOptionId }
@@ -255,7 +254,7 @@ export class QuotaFailoverCoordinator {
 
       const handoffResult = await this.#executeHandoff(handoffParams);
       const mappedPermissionModeId = policy.preservePermissions
-        ? mapPermissionModeForFallback(input.sourcePermissionModeId, policy.fallbackHarnessId)
+        ? mapPermissionModeForFallback(input.sourcePermissionModeId, targetHarnessId)
         : undefined;
 
       if (mappedPermissionModeId && this.#applyPermissionMode) {
@@ -272,7 +271,7 @@ export class QuotaFailoverCoordinator {
         sourceThreadId: input.sourceThreadId,
         targetThreadId: handoffResult.threadId,
         primaryHarnessId: input.sourceHarnessId,
-        fallbackHarnessId: policy.fallbackHarnessId,
+        fallbackHarnessId: targetHarnessId,
         ...(Number.isFinite(parsedResetMs) ? { resetsAtMs: parsedResetMs } : {}),
         resetNotified: false,
       });
@@ -281,7 +280,7 @@ export class QuotaFailoverCoordinator {
         sourceThreadId: input.sourceThreadId,
         targetThreadId: handoffResult.threadId,
         sourceHarnessId: input.sourceHarnessId,
-        targetHarnessId: policy.fallbackHarnessId,
+        targetHarnessId,
         trigger: classified.trigger,
         mode: "auto",
         reason: classified.reason,

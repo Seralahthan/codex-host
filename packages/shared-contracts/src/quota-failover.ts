@@ -36,11 +36,19 @@ export type GitSnapshotMetadata = z.infer<typeof gitSnapshotMetadataSchema>;
 const DEFAULT_PRIMARY_HARNESS_ID = harnessIdSchema.parse("claude-code");
 const DEFAULT_FALLBACK_HARNESS_ID = harnessIdSchema.parse("antigravity");
 
+export const quotaFailoverFallbackMapSchema = z.record(
+  z.string().min(1).max(128),
+  harnessIdSchema.nullable(),
+);
+export type QuotaFailoverFallbackMap = z.infer<typeof quotaFailoverFallbackMapSchema>;
+
 export const quotaFailoverPolicySchema = z
   .object({
     enabled: z.boolean().default(false),
     primaryHarnessId: harnessIdSchema.default(DEFAULT_PRIMARY_HARNESS_ID),
     fallbackHarnessId: harnessIdSchema.default(DEFAULT_FALLBACK_HARNESS_ID),
+    /** Per-provider fallback target map (e.g. `{ "claude-code": "antigravity", "antigravity": "claude-code" }`). */
+    fallbackByHarness: quotaFailoverFallbackMapSchema.optional(),
     fallbackModel: nonBlankTextSchema.max(1_024).optional(),
     fallbackThinkingOptionId: harnessThinkingOptionIdSchema.optional(),
     mode: quotaFailoverModeSchema.default("auto"),
@@ -51,14 +59,53 @@ export const quotaFailoverPolicySchema = z
 
 export type QuotaFailoverPolicy = z.infer<typeof quotaFailoverPolicySchema>;
 
+export const quotaFailoverPolicyPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    primaryHarnessId: harnessIdSchema.optional(),
+    fallbackHarnessId: harnessIdSchema.optional(),
+    fallbackByHarness: quotaFailoverFallbackMapSchema.optional(),
+    fallbackModel: nonBlankTextSchema.max(1_024).optional(),
+    fallbackThinkingOptionId: harnessThinkingOptionIdSchema.optional(),
+    mode: quotaFailoverModeSchema.optional(),
+    preservePermissions: z.boolean().optional(),
+    maxConsecutiveFailovers: z.number().int().min(1).max(3).optional(),
+  })
+  .strict();
+
+export type QuotaFailoverPolicyPatch = z.infer<typeof quotaFailoverPolicyPatchSchema>;
+
 export const DEFAULT_QUOTA_FAILOVER_POLICY: QuotaFailoverPolicy = {
   enabled: false,
   primaryHarnessId: DEFAULT_PRIMARY_HARNESS_ID,
   fallbackHarnessId: DEFAULT_FALLBACK_HARNESS_ID,
+  fallbackByHarness: {
+    "claude-code": DEFAULT_FALLBACK_HARNESS_ID,
+    antigravity: DEFAULT_PRIMARY_HARNESS_ID,
+  },
   mode: "auto",
   preservePermissions: true,
   maxConsecutiveFailovers: 1,
 };
+
+/**
+ * Resolves the configured fallback harness for `sourceHarnessId`.
+ * Checks `fallbackByHarness[sourceHarnessId]` first (where `null` explicitly disables
+ * failover for that provider), then falls back to legacy `primaryHarnessId -> fallbackHarnessId`.
+ */
+export function resolveQuotaFailoverTarget(
+  policy: QuotaFailoverPolicy,
+  sourceHarnessId: string,
+): z.infer<typeof harnessIdSchema> | null {
+  if (policy.fallbackByHarness && Object.hasOwn(policy.fallbackByHarness, sourceHarnessId)) {
+    const mapped = policy.fallbackByHarness[sourceHarnessId];
+    return mapped && mapped !== sourceHarnessId ? mapped : null;
+  }
+  if (sourceHarnessId === policy.primaryHarnessId && policy.fallbackHarnessId !== sourceHarnessId) {
+    return policy.fallbackHarnessId;
+  }
+  return null;
+}
 
 export const quotaFailoverEventSchema = z
   .object({

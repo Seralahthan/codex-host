@@ -505,7 +505,7 @@ export function createDelegationSettingsPage(
       footnote.className = "settings-delegation__footnote";
       footnote.textContent = copy.footnote;
 
-      const failoverSection = createQuotaFailoverSection(doc, getClient);
+      const failoverSection = createQuotaFailoverSection(doc, getClient, readyAgents);
       modelsSection.append(sectionHead, unavailableNotice, group, footnote);
       root.append(header, diagram.element, howto, failoverSection.element, modelsSection);
       context.content.append(root);
@@ -1024,6 +1024,7 @@ export function createDelegationSettingsPage(
         examples = buildHowtoExamples(readyAgents, copy);
         syncExampleDisplay();
         syncAllRows();
+        failoverSection.updateAgents(readyAgents);
         diagram.updateAgents(diagramAgents());
         enqueuePreloads(readyAgents);
       };

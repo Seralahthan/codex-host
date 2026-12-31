@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   harnessIdSchema,
   hostThreadIdSchema,
+  quotaFailoverPolicyPatchSchema,
   type QuotaFailoverEvent,
   type QuotaFailoverResetAvailableEvent,
   type ThreadHandoffParams,
@@ -117,6 +118,14 @@ describe("quota-failover", () => {
 
     // Enable policy & verify persistence
     await coordinator.setPolicy({ enabled: true, mode: "auto" });
+    // Partial patch (e.g. changing mode) must NOT reset enabled back to false
+    const modePatch = quotaFailoverPolicyPatchSchema.parse({ mode: "prompt" });
+    expect(modePatch.enabled).toBeUndefined();
+    const afterModeChange = await coordinator.setPolicy(modePatch);
+    expect(afterModeChange.enabled).toBe(true);
+    expect(afterModeChange.mode).toBe("prompt");
+    await coordinator.setPolicy({ mode: "auto" });
+
     const reloaded = new QuotaFailoverCoordinator({
       policyFilePath,
       executeHandoff: vi.fn(),
@@ -175,5 +184,41 @@ describe("quota-failover", () => {
         nowMs: 30_000,
       }),
     ).toHaveLength(0);
+  });
+
+  it("supports per-provider fallback routing for any harness (including antigravity -> claude-code and explicit null disable)", async () => {
+    const handoffCalls: ThreadHandoffParams[] = [];
+    const coordinator = new QuotaFailoverCoordinator({
+      initialPolicy: {
+        enabled: true,
+        fallbackByHarness: {
+          "claude-code": AGY_ID,
+          antigravity: CLAUDE_ID,
+          codex: null,
+        },
+      },
+      executeHandoff: async (params) => {
+        handoffCalls.push(params);
+        return fakeHandoffResult("thread-claude-fallback");
+      },
+    });
+
+    // Antigravity hits limit -> fails over to Claude Code
+    const agyOutcome = await coordinator.handleTurnFailure({
+      sourceThreadId: hostThreadIdSchema.parse("thread-agy-origin"),
+      sourceHarnessId: AGY_ID,
+      error: { code: "quotaExhausted", retryable: true, message: "Antigravity 5h limit reached" },
+    });
+    expect(agyOutcome.triggered).toBe(true);
+    expect(handoffCalls[0]?.targetHarnessId).toBe(CLAUDE_ID);
+
+    // Codex is explicitly disabled (null) -> skipped cleanly
+    const codexOutcome = await coordinator.handleTurnFailure({
+      sourceThreadId: hostThreadIdSchema.parse("thread-codex-origin"),
+      sourceHarnessId: harnessIdSchema.parse("codex"),
+      error: { code: "rateLimited", retryable: true, message: "Codex limit reached" },
+    });
+    expect(codexOutcome.triggered).toBe(false);
+    expect(codexOutcome.skippedReason).toBe("no_fallback_configured");
   });
 });

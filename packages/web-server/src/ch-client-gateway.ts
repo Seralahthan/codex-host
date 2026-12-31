@@ -1,5 +1,13 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import {
+  DEFAULT_QUOTA_FAILOVER_POLICY,
+  QUOTA_FAILOVER_GET_POLICY_METHOD,
+  QUOTA_FAILOVER_SET_POLICY_METHOD,
+  quotaFailoverPolicyPatchSchema,
+  quotaFailoverPolicySchema,
   clientChannelCursorSchema,
   clientChannelResponseSchema,
   clientSnapshotRequestSchema,
@@ -632,6 +640,45 @@ export async function serveChClientGateway(
         }
         const result = await targetChannel.request(input.method, outgoingParams);
         await reply(200, { result });
+        return;
+      }
+      if (
+        input.method === QUOTA_FAILOVER_GET_POLICY_METHOD ||
+        input.method === QUOTA_FAILOVER_SET_POLICY_METHOD
+      ) {
+        const policyPath = path.join(
+          process.env.CODEXHOST_DATA_DIR ?? path.join(os.homedir(), ".codexhost"),
+          "quota-failover-policy.json",
+        );
+        try {
+          const result = await requestWithChannelDedupe(
+            channel,
+            input.method,
+            input.params as Record<string, unknown>,
+          );
+          await reply(200, { result });
+        } catch {
+          let current = { ...DEFAULT_QUOTA_FAILOVER_POLICY };
+          try {
+            const raw = await readFile(policyPath, "utf8");
+            const parsed = quotaFailoverPolicySchema.safeParse(JSON.parse(raw));
+            if (parsed.success) current = parsed.data;
+          } catch {
+            // Default policy when file does not exist yet.
+          }
+          if (input.method === QUOTA_FAILOVER_SET_POLICY_METHOD) {
+            const patch = quotaFailoverPolicyPatchSchema.parse(input.params ?? {});
+            const definedEntries = Object.fromEntries(
+              Object.entries(patch).filter(([, value]) => value !== undefined),
+            );
+            current = quotaFailoverPolicySchema.parse({ ...current, ...definedEntries });
+            await mkdir(path.dirname(policyPath), { recursive: true });
+            const tmpPath = `${policyPath}.tmp-${process.pid}-${Date.now()}`;
+            await writeFile(tmpPath, `${JSON.stringify(current, null, 2)}\n`, "utf8");
+            await rename(tmpPath, policyPath);
+          }
+          await reply(200, { result: current });
+        }
         return;
       }
       const result = await requestWithChannelDedupe(

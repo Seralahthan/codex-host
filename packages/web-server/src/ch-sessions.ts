@@ -40,6 +40,7 @@ import {
   NATIVE_CODEX_GOAL_METHOD,
   QUOTA_FAILOVER_GET_POLICY_METHOD,
   QUOTA_FAILOVER_SET_POLICY_METHOD,
+  quotaFailoverPolicyPatchSchema,
   quotaFailoverPolicySchema,
   THREAD_ARCHIVE_CONFIRM_METHOD,
   THREAD_SECTION_CAPABILITY,
@@ -3823,7 +3824,7 @@ export class ChSessions {
       );
     });
     rpc.register("quota-failover/policy/set", async (args) => {
-      const patch = quotaFailoverPolicySchema.partial().parse(args ?? {});
+      const patch = quotaFailoverPolicyPatchSchema.parse(args ?? {});
       return quotaFailoverPolicySchema.parse(
         await this.host.request(QUOTA_FAILOVER_SET_POLICY_METHOD, patch),
       );
