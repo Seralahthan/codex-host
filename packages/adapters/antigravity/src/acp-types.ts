@@ -3,6 +3,7 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   InitializeResponse,
+  McpServer,
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
@@ -214,6 +215,7 @@ export interface AntigravityOpenAcpSessionInput {
   sessionId?: string;
   cwd: string;
   additionalDirectories?: string[];
+  mcpServers?: readonly McpServer[];
 }
 
 export interface AntigravityAcpTransportOptions {
@@ -261,7 +263,11 @@ export interface AntigravityAcpTransportLike {
 
 /** Build the ACP `openSession` payload including optional multi-root `additionalDirectories`. */
 export function buildAntigravityOpenSessionInput(
-  options: { cwd: string; additionalDirectories?: readonly string[] | undefined },
+  options: {
+    cwd: string;
+    additionalDirectories?: readonly string[] | undefined;
+    mcpServers?: readonly McpServer[] | undefined;
+  },
   nativeRef?: { nativeSessionId: string } | undefined,
 ): AntigravityOpenAcpSessionInput {
   return {
@@ -271,5 +277,6 @@ export function buildAntigravityOpenSessionInput(
     ...(options.additionalDirectories?.length
       ? { additionalDirectories: [...options.additionalDirectories] }
       : {}),
+    ...(options.mcpServers?.length ? { mcpServers: [...options.mcpServers] } : {}),
   };
 }

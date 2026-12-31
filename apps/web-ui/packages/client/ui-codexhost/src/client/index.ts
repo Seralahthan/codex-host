@@ -92,6 +92,7 @@ import {
   SCHEDULES_NS,
   SCHEDULES_PANEL_ID,
 } from "./schedules/register-schedules.ts";
+import { registerReviewGate } from "./review-gate/register-review-gate.ts";
 import type { SchedulesLocaleKey } from "./schedules/locales.ts";
 import { callCodexHostPreference } from "./preferences-api.ts";
 import {
@@ -416,6 +417,7 @@ export function apply(ctx: ClientContext): void {
     }, "ui-codexhost: group link opening preference");
   });
   const schedules = registerSchedules(ctx);
+  const reviewGate = registerReviewGate(ctx);
   registerMediaPreview(ctx);
   registerCommandPalette(ctx, {
     rolesPanelId: ROLES_PANEL_ID,
@@ -1728,6 +1730,7 @@ export function apply(ctx: ClientContext): void {
       ),
     );
     schedules.registerSurfaces(scope, groupStore);
+    reviewGate.registerSurfaces(scope);
     scope.slots.inject("conversation.header.notice", () =>
       scope.slots.register(
         {

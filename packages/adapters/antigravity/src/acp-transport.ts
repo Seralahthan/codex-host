@@ -427,7 +427,7 @@ export class AntigravityAcpTransport implements AntigravityAcpTransportLike {
     this.#pendingPromptWrites = [];
     const params = {
       cwd: input.cwd,
-      mcpServers: [],
+      mcpServers: input.mcpServers ? [...input.mcpServers] : [],
       ...(input.additionalDirectories?.length
         ? { additionalDirectories: input.additionalDirectories }
         : {}),

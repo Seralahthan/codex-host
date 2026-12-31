@@ -30,6 +30,7 @@ import {
   type DelegationDiagramAgent,
 } from "./delegation-diagram.js";
 import { createQuotaFailoverSection } from "./quota-failover-section.js";
+import { createReviewGateSection } from "./review-gate-section.js";
 import type { DelegationMessages } from "./delegation-messages.js";
 import type { RendererSettingsMessages } from "./localization.js";
 import {
@@ -46,6 +47,11 @@ export type RendererDelegationClient = Pick<
   | "inspectHarness"
   | "getQuotaFailoverPolicy"
   | "setQuotaFailoverPolicy"
+  | "startReviewGate"
+  | "getReviewGate"
+  | "listReviewGates"
+  | "decideReviewGate"
+  | "cancelReviewGate"
 >;
 
 export interface DelegationSettingsPageOptions {
@@ -506,8 +512,16 @@ export function createDelegationSettingsPage(
       footnote.textContent = copy.footnote;
 
       const failoverSection = createQuotaFailoverSection(doc, getClient, readyAgents);
+      const reviewGateSection = createReviewGateSection(doc, getClient, readyAgents);
       modelsSection.append(sectionHead, unavailableNotice, group, footnote);
-      root.append(header, diagram.element, howto, failoverSection.element, modelsSection);
+      root.append(
+        header,
+        diagram.element,
+        howto,
+        failoverSection.element,
+        reviewGateSection.element,
+        modelsSection,
+      );
       context.content.append(root);
 
       const canPersist = (): boolean => {
@@ -1025,6 +1039,7 @@ export function createDelegationSettingsPage(
         syncExampleDisplay();
         syncAllRows();
         failoverSection.updateAgents(readyAgents);
+        reviewGateSection.updateAgents(readyAgents);
         diagram.updateAgents(diagramAgents());
         enqueuePreloads(readyAgents);
       };
@@ -1089,6 +1104,7 @@ export function createDelegationSettingsPage(
         unsubscribeGroups();
         unsubscribePreferences?.();
         failoverSection.dispose();
+        reviewGateSection.dispose();
         diagram.dispose();
       };
     },

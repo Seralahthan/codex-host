@@ -61,8 +61,16 @@ import {
   type DelegationReadParams,
   QUOTA_FAILOVER_GET_POLICY_METHOD,
   QUOTA_FAILOVER_SET_POLICY_METHOD,
+  REVIEW_GATE_CANCEL_METHOD,
+  REVIEW_GATE_DECIDE_METHOD,
+  REVIEW_GATE_GET_METHOD,
+  REVIEW_GATE_LIST_METHOD,
+  REVIEW_GATE_START_METHOD,
   quotaFailoverPolicySchema,
+  reviewGateRunSchema,
   type QuotaFailoverPolicy,
+  type ReviewGateRun,
+  type ReviewGateStartParams,
   REMOTE_SSH_SETUP_METHOD,
   remoteSshSetupResultSchema,
   remoteSshSetupParamsSchema,
@@ -400,6 +408,15 @@ export interface RendererModelClient
   setQuotaFailoverPolicy?(patch: {
     [K in keyof QuotaFailoverPolicy]?: QuotaFailoverPolicy[K] | undefined;
   }): Promise<QuotaFailoverPolicy>;
+  startReviewGate?(params: ReviewGateStartParams): Promise<ReviewGateRun>;
+  getReviewGate?(runId: string): Promise<ReviewGateRun>;
+  listReviewGates?(): Promise<ReviewGateRun[]>;
+  decideReviewGate?(
+    runId: string,
+    decision: "accept" | "reject",
+    note?: string,
+  ): Promise<ReviewGateRun>;
+  cancelReviewGate?(runId: string): Promise<ReviewGateRun>;
   installation?(input: HarnessInstallationParams): Promise<HarnessInstallationState>;
   inspectCodexStatus?(
     input?: CodexStatusParams,
@@ -836,6 +853,32 @@ export function createRendererModelClient(
     }) {
       return quotaFailoverPolicySchema.parse(
         await manager.sendRequest(QUOTA_FAILOVER_SET_POLICY_METHOD, patch),
+      );
+    },
+    async startReviewGate(params: ReviewGateStartParams) {
+      return reviewGateRunSchema.parse(await manager.sendRequest(REVIEW_GATE_START_METHOD, params));
+    },
+    async getReviewGate(runId: string) {
+      return reviewGateRunSchema.parse(
+        await manager.sendRequest(REVIEW_GATE_GET_METHOD, { runId }),
+      );
+    },
+    async listReviewGates() {
+      const raw = await manager.sendRequest(REVIEW_GATE_LIST_METHOD, {});
+      return Array.isArray(raw) ? raw.map((item) => reviewGateRunSchema.parse(item)) : [];
+    },
+    async decideReviewGate(runId: string, decision: "accept" | "reject", note?: string) {
+      return reviewGateRunSchema.parse(
+        await manager.sendRequest(REVIEW_GATE_DECIDE_METHOD, {
+          runId,
+          decision,
+          ...(note ? { note } : {}),
+        }),
+      );
+    },
+    async cancelReviewGate(runId: string) {
+      return reviewGateRunSchema.parse(
+        await manager.sendRequest(REVIEW_GATE_CANCEL_METHOD, { runId }),
       );
     },
     watchThreadTree,

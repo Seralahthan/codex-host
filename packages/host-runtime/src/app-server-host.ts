@@ -173,6 +173,20 @@ import { resolveDelegatedProjectId } from "./delegation-project.js";
 import { listNativeProjects } from "./native-project-list.js";
 import * as desktopProjectSync from "./desktop-project-sync.js";
 import {
+  QUOTA_FAILOVER_GET_POLICY_METHOD,
+  QUOTA_FAILOVER_SET_POLICY_METHOD,
+  REVIEW_GATE_CANCEL_METHOD,
+  REVIEW_GATE_DECIDE_METHOD,
+  REVIEW_GATE_GET_METHOD,
+  REVIEW_GATE_LIST_METHOD,
+  REVIEW_GATE_START_METHOD,
+  REVIEW_GATE_UPDATED_EVENT,
+  harnessPermissionModeIdSchema,
+  reviewGateDecideParamsSchema,
+  reviewGateRunIdParamsSchema,
+  reviewGateStartParamsSchema,
+} from "@codexhost/shared-contracts";
+import {
   attachDelegationSkillInput,
   extractThreadReferencesFromInput,
   rewriteDelegationMentionInput,
@@ -203,6 +217,7 @@ import {
   createRemoteGroupMemberBridge,
   type RemoteGroupMemberBridge,
 } from "./group-remote-members.js";
+import { ReviewGateOrchestrator } from "./review-gate.js";
 import type { NewGroupThread } from "./group-room-members.js";
 import * as uiCardsBridge from "./ui-cards-host-bridge.js";
 import type { ScheduleEngine } from "./schedule-engine.js";
@@ -1507,6 +1522,7 @@ export class AppServerHost {
   #desktopInputEnded = false;
   readonly #directDesktopInput: AsyncIterable<JsonObject> | null;
   readonly #quotaFailover: QuotaFailoverCoordinator;
+  readonly #reviewGate: ReviewGateOrchestrator;
 
   constructor(options: AppServerHostOptions) {
     this.#options = {
@@ -1560,6 +1576,58 @@ export class AppServerHost {
       diagnose: (error) => this.#diagnose(error),
     });
     void this.#quotaFailover.loadPolicy();
+    this.#reviewGate = new ReviewGateOrchestrator({
+      storageDir: path.join(
+        codexhostDataDirectory(options.environment ?? process.env),
+        "review-gate",
+      ),
+      runWorkerTurn: async (input) =>
+        this.#runReviewGateTurn({
+          harnessId: input.harnessId,
+          cwd: input.workspacePath,
+          model: input.model,
+          thinkingOptionId: input.thinkingOptionId,
+          existingThreadId: input.existingThreadId,
+          prompt: input.prompt,
+          title: `Review Gate Worker (Round ${input.round})`,
+          onThreadReady: input.onThreadReady,
+        }),
+      runReviewerTurn: async (input) =>
+        this.#runReviewGateTurn({
+          harnessId: input.harnessId,
+          cwd: input.workspacePath,
+          model: input.model,
+          thinkingOptionId: input.thinkingOptionId,
+          permissionModeId: input.permissionModeId,
+          prompt: input.prompt,
+          title: `Review Gate Reviewer (Round ${input.round})`,
+          onThreadReady: input.onThreadReady,
+        }),
+      onRunUpdated: (run) => {
+        void this.#writer.json({
+          method: REVIEW_GATE_UPDATED_EVENT,
+          emittedAtMs: Date.now(),
+          params: jsonValueSchema.parse(run),
+        });
+      },
+      onRunFinalized: async (run) => {
+        // Auto-archive temporary Review Gate sub-threads so Recents stays clean.
+        const toArchive = new Set<string>();
+        if (run.workerThreadId && !run.config.workerThreadId) {
+          toArchive.add(run.workerThreadId);
+        }
+        for (const round of run.rounds) {
+          if (round.reviewerThreadId) toArchive.add(round.reviewerThreadId);
+        }
+        for (const threadId of toArchive) {
+          try {
+            await this.handleClientRequest("thread/archive", { threadId });
+          } catch {
+            // Ignore if already archived or unavailable.
+          }
+        }
+      },
+    });
     this.#externalSteering = new ExternalTurnSteering(options.externalSteerTimeoutMs, {
       sharedHarnessDisabled: (thread) => this.#sharedHarnessDisabled(thread.harnessId),
       hasActiveAdapter: (thread) => this.#externalAdapters.has(thread.harnessId),
@@ -2701,6 +2769,11 @@ export class AppServerHost {
       handoffThread: (request) => this.#handoffThread(request),
       getQuotaFailoverPolicy: (request) => this.#getQuotaFailoverPolicy(request),
       setQuotaFailoverPolicy: (request) => this.#setQuotaFailoverPolicy(request),
+      startReviewGate: (request) => this.#startReviewGate(request),
+      getReviewGate: (request) => this.#getReviewGate(request),
+      listReviewGates: (request) => this.#listReviewGates(request),
+      decideReviewGate: (request) => this.#decideReviewGate(request),
+      cancelReviewGate: (request) => this.#cancelReviewGate(request),
       inspectThread: (request) => this.#inspectThread(request),
       inspectThreadUsage: (request) => this.#inspectThreadUsage(request),
       listThreadOwnership: (request) => this.#listThreadOwnership(request),
@@ -3722,6 +3795,72 @@ export class AppServerHost {
       return handleHostExtensionRequest(this.hostExtensions, method, input);
     if (isProductTelemetryMethod(method))
       return handleProductTelemetryClientRequest(this.#options.productTelemetry, method, input);
+    if (method === QUOTA_FAILOVER_GET_POLICY_METHOD)
+      return Promise.resolve({ result: jsonValueSchema.parse(this.#quotaFailover.getPolicy()) });
+    if (method === QUOTA_FAILOVER_SET_POLICY_METHOD) {
+      const parsed = quotaFailoverPolicyPatchSchema.safeParse(input ?? {});
+      if (!parsed.success)
+        return Promise.resolve({
+          error: { code: -32602, message: "Quota failover policy is invalid" },
+        });
+      return this.#quotaFailover
+        .setPolicy(parsed.data)
+        .then((updated) => ({ result: jsonValueSchema.parse(updated) }));
+    }
+    if (method === REVIEW_GATE_START_METHOD) {
+      const parsed = reviewGateStartParamsSchema.safeParse(input ?? {});
+      if (!parsed.success)
+        return Promise.resolve({
+          error: { code: -32602, message: "Review Gate start request is invalid" },
+        });
+      return this.#reviewGate
+        .startRun(parsed.data)
+        .then((run) => ({ result: jsonValueSchema.parse(run) }));
+    }
+    if (method === REVIEW_GATE_GET_METHOD) {
+      const parsed = reviewGateRunIdParamsSchema.safeParse(input ?? {});
+      if (!parsed.success)
+        return Promise.resolve({
+          error: { code: -32602, message: "Review Gate runId is required" },
+        });
+      const run = this.#reviewGate.getRun(parsed.data.runId);
+      if (!run)
+        return Promise.resolve({ error: { code: -32080, message: "Review Gate run not found" } });
+      return Promise.resolve({ result: jsonValueSchema.parse(run) });
+    }
+    if (method === REVIEW_GATE_LIST_METHOD)
+      return Promise.resolve({ result: jsonValueSchema.parse(this.#reviewGate.listRuns()) });
+    if (method === REVIEW_GATE_DECIDE_METHOD) {
+      const parsed = reviewGateDecideParamsSchema.safeParse(input ?? {});
+      if (!parsed.success)
+        return Promise.resolve({
+          error: { code: -32602, message: "Review Gate decision is invalid" },
+        });
+      return this.#reviewGate
+        .decide(parsed.data.runId, parsed.data.decision, parsed.data.note)
+        .then(
+          (run) => ({ result: jsonValueSchema.parse(run) }),
+          (error) => ({
+            error: {
+              code: -32080,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          }),
+        );
+    }
+    if (method === REVIEW_GATE_CANCEL_METHOD) {
+      const parsed = reviewGateRunIdParamsSchema.safeParse(input ?? {});
+      if (!parsed.success)
+        return Promise.resolve({
+          error: { code: -32602, message: "Review Gate runId is required" },
+        });
+      return this.#reviewGate.cancel(parsed.data.runId).then(
+        (run) => ({ result: jsonValueSchema.parse(run) }),
+        (error) => ({
+          error: { code: -32080, message: error instanceof Error ? error.message : String(error) },
+        }),
+      );
+    }
     return this.#client.handleClientRequest(method, input, options);
   }
 
@@ -11803,6 +11942,149 @@ export class AppServerHost {
     }
     const updated = await this.#quotaFailover.setPolicy(parsed.data);
     await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(updated) }));
+  }
+
+  async #startReviewGate(request: JsonRpcRequest): Promise<void> {
+    const parsed = reviewGateStartParamsSchema.safeParse(request.params ?? {});
+    if (!parsed.success) {
+      await this.#writer.json(rpcError(request, -32602, "Review Gate start request is invalid"));
+      return;
+    }
+    const run = await this.#reviewGate.startRun(parsed.data);
+    await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(run) }));
+  }
+
+  async #getReviewGate(request: JsonRpcRequest): Promise<void> {
+    const parsed = reviewGateRunIdParamsSchema.safeParse(request.params ?? {});
+    if (!parsed.success) {
+      await this.#writer.json(rpcError(request, -32602, "Review Gate runId is required"));
+      return;
+    }
+    const run = this.#reviewGate.getRun(parsed.data.runId);
+    if (!run) {
+      await this.#writer.json(rpcError(request, -32080, "Review Gate run not found"));
+      return;
+    }
+    await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(run) }));
+  }
+
+  async #listReviewGates(request: JsonRpcRequest): Promise<void> {
+    await this.#writer.json(
+      rpcEnvelope(request, { result: jsonValueSchema.parse(this.#reviewGate.listRuns()) }),
+    );
+  }
+
+  async #decideReviewGate(request: JsonRpcRequest): Promise<void> {
+    const parsed = reviewGateDecideParamsSchema.safeParse(request.params ?? {});
+    if (!parsed.success) {
+      await this.#writer.json(rpcError(request, -32602, "Review Gate decision is invalid"));
+      return;
+    }
+    try {
+      const run = await this.#reviewGate.decide(
+        parsed.data.runId,
+        parsed.data.decision,
+        parsed.data.note,
+      );
+      await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(run) }));
+    } catch (error) {
+      await this.#writer.json(
+        rpcError(request, -32080, error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
+
+  async #cancelReviewGate(request: JsonRpcRequest): Promise<void> {
+    const parsed = reviewGateRunIdParamsSchema.safeParse(request.params ?? {});
+    if (!parsed.success) {
+      await this.#writer.json(rpcError(request, -32602, "Review Gate runId is required"));
+      return;
+    }
+    try {
+      const run = await this.#reviewGate.cancel(parsed.data.runId);
+      await this.#writer.json(rpcEnvelope(request, { result: jsonValueSchema.parse(run) }));
+    } catch (error) {
+      await this.#writer.json(
+        rpcError(request, -32080, error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
+
+  async #runReviewGateTurn(input: {
+    harnessId: HarnessId;
+    cwd: string;
+    model?: string | undefined;
+    thinkingOptionId?: HarnessThinkingOptionId | undefined;
+    permissionModeId?: string | undefined;
+    existingThreadId?: HostThreadId | undefined;
+    prompt: string;
+    title: string;
+    onThreadReady?: ((threadId: HostThreadId) => void) | undefined;
+  }): Promise<{ threadId: HostThreadId; assistantText: string }> {
+    let threadId = input.existingThreadId;
+    if (!threadId) {
+      let created: { threadId: HostThreadId };
+      try {
+        created = await this.#createGroupThread({
+          harnessId: input.harnessId,
+          cwd: input.cwd,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.thinkingOptionId ? { thinkingOptionId: input.thinkingOptionId } : {}),
+          ...(input.permissionModeId
+            ? { permissionModeId: harnessPermissionModeIdSchema.parse(input.permissionModeId) }
+            : {}),
+          title: input.title,
+        });
+      } catch {
+        // Fallback if target harness does not expose the requested read-only permission mode.
+        created = await this.#createGroupThread({
+          harnessId: input.harnessId,
+          cwd: input.cwd,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.thinkingOptionId ? { thinkingOptionId: input.thinkingOptionId } : {}),
+          title: input.title,
+        });
+      }
+      threadId = created.threadId;
+    }
+    input.onThreadReady?.(threadId);
+
+    const turnId = await this.#startGroupTurn(threadId, input.prompt, () => true);
+    if (!turnId) {
+      throw new Error(`Review Gate could not start turn on ${input.harnessId}`);
+    }
+
+    // Poll until the turn settles, then extract the latest assistant response text.
+    const deadline = Date.now() + 10 * 60_000;
+    while (Date.now() < deadline) {
+      const ext = this.#externalRuntime.get(threadId);
+      if (ext) {
+        const turn = ext.turns.find((t) => t.id === turnId) ?? ext.turns.at(-1);
+        if (turn && turn.status !== "inProgress" && ext.activeTurnId !== turnId) {
+          const items = Array.isArray(turn.items) ? turn.items : [];
+          const text = items
+            .flatMap((item) =>
+              isRecord(item) && item.type === "agentMessage" && typeof item.text === "string"
+                ? [item.text]
+                : [],
+            )
+            .join("\n")
+            .trim();
+          return { threadId, assistantText: text };
+        }
+      } else if (input.harnessId === "codex") {
+        const snap = await this.#readOfficialDelegationThread({
+          threadId,
+          view: "result",
+        });
+        if (snap.status !== "running") {
+          const latest = snap.result.text?.trim() ?? snap.result.message?.trim() ?? "";
+          return { threadId, assistantText: latest };
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    throw new Error(`Review Gate turn timed out on ${input.harnessId}`);
   }
 
   async #handleExternalTurnFailover(

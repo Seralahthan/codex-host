@@ -6,6 +6,11 @@ import {
   DEFAULT_QUOTA_FAILOVER_POLICY,
   QUOTA_FAILOVER_GET_POLICY_METHOD,
   QUOTA_FAILOVER_SET_POLICY_METHOD,
+  REVIEW_GATE_CANCEL_METHOD,
+  REVIEW_GATE_DECIDE_METHOD,
+  REVIEW_GATE_GET_METHOD,
+  REVIEW_GATE_LIST_METHOD,
+  REVIEW_GATE_START_METHOD,
   quotaFailoverPolicyPatchSchema,
   quotaFailoverPolicySchema,
   clientChannelCursorSchema,
@@ -639,6 +644,21 @@ export async function serveChClientGateway(
           targetChannel = peerChannel;
         }
         const result = await targetChannel.request(input.method, outgoingParams);
+        await reply(200, { result });
+        return;
+      }
+      if (
+        input.method === REVIEW_GATE_START_METHOD ||
+        input.method === REVIEW_GATE_GET_METHOD ||
+        input.method === REVIEW_GATE_LIST_METHOD ||
+        input.method === REVIEW_GATE_DECIDE_METHOD ||
+        input.method === REVIEW_GATE_CANCEL_METHOD
+      ) {
+        const result = await requestWithChannelDedupe(
+          channel,
+          input.method,
+          input.params as Record<string, unknown>,
+        );
         await reply(200, { result });
         return;
       }

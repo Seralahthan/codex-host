@@ -23,6 +23,11 @@ import {
   EXTERNAL_SIDE_CHAT_DELETE_METHOD,
   QUOTA_FAILOVER_GET_POLICY_METHOD,
   QUOTA_FAILOVER_SET_POLICY_METHOD,
+  REVIEW_GATE_CANCEL_METHOD,
+  REVIEW_GATE_DECIDE_METHOD,
+  REVIEW_GATE_GET_METHOD,
+  REVIEW_GATE_LIST_METHOD,
+  REVIEW_GATE_START_METHOD,
   RELATED_THREADS_HOST_READ_METHOD,
   THREAD_ARCHIVE_CONFIRM_METHOD,
   THREAD_HANDOFF_CAPABILITIES_METHOD,
@@ -138,6 +143,11 @@ export interface DesktopThreadRoutingHost {
   handoffThread(request: JsonRpcRequest): Promise<void>;
   getQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void>;
   setQuotaFailoverPolicy(request: JsonRpcRequest): Promise<void>;
+  startReviewGate(request: JsonRpcRequest): Promise<void>;
+  getReviewGate(request: JsonRpcRequest): Promise<void>;
+  listReviewGates(request: JsonRpcRequest): Promise<void>;
+  decideReviewGate(request: JsonRpcRequest): Promise<void>;
+  cancelReviewGate(request: JsonRpcRequest): Promise<void>;
   inspectThread(request: JsonRpcRequest): Promise<void>;
   inspectThreadUsage(request: JsonRpcRequest): Promise<void>;
   listThreadOwnership(request: JsonRpcRequest): Promise<void>;
@@ -305,6 +315,26 @@ export class DesktopThreadRouting {
     }
     if (request.method === QUOTA_FAILOVER_SET_POLICY_METHOD) {
       this.#host.dispatchReply(request, () => this.#host.setQuotaFailoverPolicy(request));
+      return true;
+    }
+    if (request.method === REVIEW_GATE_START_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.startReviewGate(request));
+      return true;
+    }
+    if (request.method === REVIEW_GATE_GET_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.getReviewGate(request));
+      return true;
+    }
+    if (request.method === REVIEW_GATE_LIST_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.listReviewGates(request));
+      return true;
+    }
+    if (request.method === REVIEW_GATE_DECIDE_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.decideReviewGate(request));
+      return true;
+    }
+    if (request.method === REVIEW_GATE_CANCEL_METHOD) {
+      this.#host.dispatchReply(request, () => this.#host.cancelReviewGate(request));
       return true;
     }
     if (request.method === "codexhost/thread/inspect") {
