@@ -1,4 +1,5 @@
 import { lstat } from "node:fs/promises";
+import path from "node:path";
 import type {
   UpdateBackgroundDownload,
   UpdateBackgroundPhase,
@@ -16,6 +17,7 @@ import type {
   UpdateStatusResult,
 } from "@codexhost/shared-contracts";
 import { RestartWhenIdleController } from "./update-restart-when-idle.js";
+import { launchForkUpdater, loadForkUpdaterConfig } from "./fork-updater.js";
 import {
   acquireUpdateOperationLock,
   cleanupStagedUpdates,
@@ -1301,6 +1303,22 @@ export function createHostUpdateCoordinator(
         };
         pendingIntent = intent;
         options.onUpdateStarting?.(intent);
+        const forkDataDir =
+          process.env.CODEXHOST_DATA_DIR || path.dirname(context.common.stateDirectory);
+        const forkUpdater = loadForkUpdaterConfig(forkDataDir);
+        if (forkUpdater !== null) {
+          const launched = launchForkUpdater({
+            scriptPath: forkUpdater.scriptPath,
+            targetVersion: release.version,
+            installation: context.installation.kind,
+            stateDirectory: context.common.stateDirectory,
+            dataDir: forkDataDir,
+            now,
+          });
+          await lock.setStatusPath(launched.statusPath);
+          currentStatusPath = launched.statusPath;
+          return { status: launched.status };
+        }
         const inFlightStaging =
           activeStaging && activeStaging.version === release.version ? activeStaging.promise : null;
         const waitForStaged = inFlightStaging
