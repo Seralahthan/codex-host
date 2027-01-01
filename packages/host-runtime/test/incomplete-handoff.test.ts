@@ -44,13 +44,13 @@ describe("incomplete-turn handoff with Git snapshot", () => {
     },
   ];
 
-  it("still rejects incomplete turns when allowIncompleteBoundary is omitted", () => {
+  it("still rejects inProgress turns when allowIncompleteBoundary is omitted", () => {
     const result = buildThreadHandoffPackage({
       sourceThreadId: "thread-claude-1",
       sourceHarnessId: CLAUDE_ID,
       targetHarnessId: AGY_ID,
       cwd: "/tmp/demo-repo",
-      turns: interruptedTurns,
+      turns: [{ ...interruptedTurns[0]!, status: "inProgress" }],
     });
     expect(result.ok).toBe(false);
   });
